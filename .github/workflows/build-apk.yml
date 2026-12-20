@@ -46,6 +46,14 @@ jobs:
             exit "$status"
           fi
 
+      - name: Show APK signing SHA-1
+        if: success()
+        run: |
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          SHA1="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -m1 'SHA-1 digest' | awk '{print $NF}')"
+          echo "::notice::APK signing SHA-1: $SHA1"
+          echo "APK signing SHA-1: $SHA1" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
