@@ -33,7 +33,18 @@ jobs:
           gradle-version: "8.9"
 
       - name: Run unit tests and build debug APK
-        run: gradle testDebugUnitTest assembleDebug
+        run: |
+          status=0
+          gradle testDebugUnitTest assembleDebug > build.log 2>&1 || status=$?
+          cat build.log
+          if [ "$status" -ne 0 ]; then
+            emit() { while IFS= read -r line; do esc=$(printf %s "$line" | sed -e 's/%/%25/g' -e 's/\r//g'); echo "::error::$esc"; done; }
+            echo "--- Kotlin/Gradle errors ---"
+            grep -E "^e: |FAILURE:|What went wrong|> Task .*FAILED|Execution failed" build.log | head -20 | emit
+            echo "--- Last 25 log lines ---"
+            tail -25 build.log | emit
+            exit "$status"
+          fi
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
