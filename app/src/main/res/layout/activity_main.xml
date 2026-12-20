@@ -23,7 +23,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Automatically backs up a folder you choose to Google Drive every night at 00:00. It only uploads when something actually changed, and it keeps just the newest 10 backups on Drive. Built to sip battery: no alarms, no background service, no polling."
+            android:text="Automatically backs up a folder you choose to Google Drive every day at a time you choose (default midnight, 00:00). It only uploads when something actually changed, and it keeps just the newest 10 backups on Drive. Built to sip battery: no alarms, no background service, no polling."
             android:textSize="14sp" />
 
         <!-- Status -->
@@ -61,6 +61,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="Last backup: Never"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/statusLastSize"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Last backup size: —"
                     android:textSize="14sp" />
 
                 <TextView
@@ -209,6 +217,28 @@
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/backupTimeValue"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Backup time: 00:00"
+                        android:textSize="14sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnChangeTime"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Change time" />
+                </LinearLayout>
+
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/switchWifiOnly"
                     android:layout_width="match_parent"
@@ -239,14 +269,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="How timing works: the nightly window opens at 00:00. Android's WorkManager runs the job inside its overnight maintenance window; with &quot;idle only&quot; on, it may start a little after midnight, once you have put the phone down. That delay is deliberate — it is what makes the backup almost free on battery. If the phone is off or busy at midnight, the job simply runs at the next suitable moment, then re-arms itself for the next midnight."
+                    android:text="How timing works: the backup window opens at your chosen backup time (default 00:00). Android's WorkManager runs the job inside its maintenance window; with &quot;idle only&quot; on, it may start a little later, once you have put the phone down. That delay is deliberate — it is what makes the backup almost free on battery. If the phone is off or busy at that time, the job simply runs at the next suitable moment, then re-arms itself for the next day. &quot;Run backup now&quot; always starts immediately, foreground or background."
                     android:textSize="12sp" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Keeping the last 10: before each upload the app checks Drive. If 10 backups already exist, the oldest one is deleted first, then the new backup is uploaded — so Drive always holds your 10 most recent nights."
+                    android:text="Keeping the last 10: before each upload the app checks Drive. If 10 backups already exist, the oldest one is deleted first, then the new backup is uploaded — so Drive always holds your 10 most recent backups."
                     android:textSize="12sp" />
 
             </LinearLayout>
@@ -290,7 +320,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="Made to run at midnight and otherwise do nothing."
+            android:text="Made to run on schedule and otherwise do nothing."
             android:textSize="12sp" />
 
     </LinearLayout>

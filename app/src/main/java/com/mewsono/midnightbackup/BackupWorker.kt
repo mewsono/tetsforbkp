@@ -179,6 +179,7 @@ class BackupWorker(
             val keptCount = remote.size - toDelete.size + 1
             prefs.lastFingerprint = fingerprint
             prefs.lastBackupAt = System.currentTimeMillis()
+            prefs.lastBackupSize = zipSize
             prefs.clearPending()
             zipFile.delete()
 
@@ -191,12 +192,29 @@ class BackupWorker(
             return Result.success()
 
         } catch (e: DriveClient.DriveException) {
-            val transient = e.code == 429 || e.code >= 500
-            if (transient && runAttemptCount < MAX_ATTEMPTS - 1) {
-                BackupLog.log(context, "Drive error (HTTP ${e.code}) — will retry with backoff: ${e.message}")
-                return Result.retry()
+            val detail = e.message ?: ""
+            when {
+                // Drive storage full: retrying won't help until space is freed.
+                detail.contains("storageQuotaExceeded") -> {
+                    return fail(
+                        context, prefs,
+                        "Google Drive storage is full (HTTP 403). Free up space in your " +
+                            "Drive storage (drive.google.com → Storage), then tap " +
+                            "“Run backup now” again. Nothing was uploaded."
+                    )
+                }
+                // Rate limits clear on their own: retry with backoff.
+                e.code == 429 || e.code >= 500 ||
+                    detail.contains("rateLimitExceeded") ||
+                    detail.contains("userRateLimitExceeded") -> {
+                    if (runAttemptCount < MAX_ATTEMPTS - 1) {
+                        BackupLog.log(context, "Drive error (HTTP ${e.code}) — will retry with backoff: $detail")
+                        return Result.retry()
+                    }
+                    return fail(context, prefs, "Drive error (HTTP ${e.code}) after retries: $detail")
+                }
+                else -> return fail(context, prefs, "Drive error (HTTP ${e.code}): $detail")
             }
-            return fail(context, prefs, "Drive error (HTTP ${e.code}): ${e.message}")
 
         } catch (e: IOException) {
             if (runAttemptCount < MAX_ATTEMPTS - 1) {
@@ -226,7 +244,7 @@ class BackupWorker(
     }
 
     private fun describe(scheduled: Boolean, force: Boolean): String {
-        val kind = if (scheduled) "scheduled midnight run" else "manual run"
+        val kind = if (scheduled) "scheduled run" else "manual run"
         return if (force && !scheduled) "$kind, forced" else kind
     }
 

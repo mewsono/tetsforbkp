@@ -1,6 +1,7 @@
 package com.mewsono.midnightbackup
 
 import android.Manifest
+import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -20,6 +21,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -49,6 +51,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnRunNow: MaterialButton
     private lateinit var statusNextRun: TextView
     private lateinit var statusLastBackup: TextView
+    private lateinit var statusLastSize: TextView
+    private lateinit var backupTimeValue: TextView
+    private lateinit var btnChangeTime: MaterialButton
     private lateinit var statusDriveCount: TextView
     private lateinit var statusResult: TextView
     private lateinit var logText: TextView
@@ -75,7 +80,7 @@ class MainActivity : AppCompatActivity() {
                         prefs.lastFingerprint = null
                         prefs.clearPending()
                         Scheduler.scheduleNextMidnight(this)
-                        toast("Folder saved — nightly 00:00 backup scheduled")
+                        toast("Folder saved — backup scheduled")
                     }
                 }
             } catch (e: Exception) {
@@ -136,6 +141,9 @@ class MainActivity : AppCompatActivity() {
         btnRunNow = findViewById(R.id.btnRunNow)
         statusNextRun = findViewById(R.id.statusNextRun)
         statusLastBackup = findViewById(R.id.statusLastBackup)
+        statusLastSize = findViewById(R.id.statusLastSize)
+        backupTimeValue = findViewById(R.id.backupTimeValue)
+        btnChangeTime = findViewById(R.id.btnChangeTime)
         statusDriveCount = findViewById(R.id.statusDriveCount)
         statusResult = findViewById(R.id.statusResult)
         logText = findViewById(R.id.logText)
@@ -159,6 +167,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnChooseFolder.setOnClickListener { launchFolderPicker() }
+
+        btnChangeTime.setOnClickListener {
+            val dialog = TimePickerDialog(
+                this,
+                { _, hourOfDay, minute ->
+                    // Cancel with the OLD time first (the pending work's unique
+                    // name contains it), then save the new time and re-schedule.
+                    Scheduler.cancelPendingNext(this)
+                    prefs.backupHour = hourOfDay
+                    prefs.backupMinute = minute
+                    Scheduler.scheduleNextMidnight(this)
+                    toast(
+                        "Backup time set to " +
+                            String.format(Locale.US, "%02d:%02d", hourOfDay, minute)
+                    )
+                    safeRefreshUi()
+                },
+                prefs.backupHour,
+                prefs.backupMinute,
+                true
+            )
+            dialog.setTitle("Backup time")
+            dialog.show()
+        }
 
         switchWifiOnly.setOnCheckedChangeListener { _, isChecked ->
             if (!bindingControls) {
@@ -305,12 +337,15 @@ class MainActivity : AppCompatActivity() {
             bindingControls = false
         }
 
-        val next = Scheduler.nextMidnightLabel()
+        val next = Scheduler.nextRunLabel(this)
         statusNextRun.text = if (prefs.idleOnly) {
-            "Next run: $next (window opens at midnight, then waits for an idle moment)"
+            "Next run: $next (starts at your backup time, then waits for an idle moment)"
         } else {
-            "Next run: $next (window opens at midnight)"
+            "Next run: $next"
         }
+
+        backupTimeValue.text = "Backup time: " +
+            String.format(Locale.US, "%02d:%02d", prefs.backupHour, prefs.backupMinute)
 
         statusLastBackup.text = if (prefs.lastBackupAt > 0) {
             "Last backup: " + DateFormat.getDateTimeInstance(
@@ -318,6 +353,12 @@ class MainActivity : AppCompatActivity() {
             ).format(Date(prefs.lastBackupAt))
         } else {
             "Last backup: Never"
+        }
+
+        statusLastSize.text = if (prefs.lastBackupSize > 0) {
+            "Last backup size: " + formatBytes(prefs.lastBackupSize)
+        } else {
+            "Last backup size: —"
         }
 
         statusResult.text = "Last result: " + (prefs.lastResult ?: "No runs yet.")
@@ -372,7 +413,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toastSettings() {
-        Toast.makeText(this, "Settings saved — tonight's 00:00 run updated", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Settings saved — scheduled run updated", Toast.LENGTH_SHORT).show()
     }
 
     // --------------------------------------------------------- diagnostics

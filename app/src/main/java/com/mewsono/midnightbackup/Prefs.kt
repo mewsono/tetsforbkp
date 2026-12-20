@@ -37,6 +37,15 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_CHARGING_ONLY, false)
         set(value) = sp.edit().putBoolean(KEY_CHARGING_ONLY, value).apply()
 
+    /** Scheduled backup time of day (local time). Default 00:00 (midnight). */
+    var backupHour: Int
+        get() = sp.getInt(KEY_BACKUP_HOUR, 0)
+        set(value) = sp.edit().putInt(KEY_BACKUP_HOUR, value).apply()
+
+    var backupMinute: Int
+        get() = sp.getInt(KEY_BACKUP_MINUTE, 0)
+        set(value) = sp.edit().putInt(KEY_BACKUP_MINUTE, value).apply()
+
     /** SHA-256 of the source-folder listing at the last *successful* backup. */
     var lastFingerprint: String?
         get() = sp.getString(KEY_FINGERPRINT, null)
@@ -45,6 +54,11 @@ class Prefs(context: Context) {
     var lastBackupAt: Long
         get() = sp.getLong(KEY_LAST_BACKUP_AT, 0L)
         set(value) = sp.edit().putLong(KEY_LAST_BACKUP_AT, value).apply()
+
+    /** Size in bytes of the ZIP from the last successful backup (0 = none yet). */
+    var lastBackupSize: Long
+        get() = sp.getLong(KEY_LAST_BACKUP_SIZE, 0L)
+        set(value) = sp.edit().putLong(KEY_LAST_BACKUP_SIZE, value).apply()
 
     var lastResult: String?
         get() = sp.getString(KEY_LAST_RESULT, null)
@@ -93,6 +107,9 @@ class Prefs(context: Context) {
         private const val KEY_WIFI_ONLY = "wifi_only"
         private const val KEY_IDLE_ONLY = "idle_only"
         private const val KEY_CHARGING_ONLY = "charging_only"
+        private const val KEY_BACKUP_HOUR = "backup_hour"
+        private const val KEY_BACKUP_MINUTE = "backup_minute"
+        private const val KEY_LAST_BACKUP_SIZE = "last_backup_size"
         private const val KEY_FINGERPRINT = "last_fingerprint"
         private const val KEY_LAST_BACKUP_AT = "last_backup_at"
         private const val KEY_LAST_RESULT = "last_result"

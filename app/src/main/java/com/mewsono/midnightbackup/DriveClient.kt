@@ -210,12 +210,18 @@ class DriveClient(private val token: String) {
         conn.setRequestProperty("Content-Range", "bytes */$total")
         val code = conn.responseCode
         val range = conn.getHeaderField("Range")
+        // Capture Drive's error reason (quota, rate-limit, permission, ...)
+        // before disconnecting — the bare HTTP code is not diagnosable.
+        val errorText = if (code !in 200..299 && code != 308) bodyText(conn) else ""
         conn.disconnect()
         return when (code) {
             308 -> ChunkResult.InProgress(parseResumeOffset(range) ?: 0L)
             200, 201 -> ChunkResult.Done
             404, 410 -> throw SessionExpiredException()
-            else -> throw DriveException(code, "Checking upload progress failed (HTTP $code)")
+            else -> throw DriveException(
+                code,
+                "Checking upload progress failed (HTTP $code): ${trimError(errorText)}"
+            )
         }
     }
 
@@ -249,12 +255,18 @@ class DriveClient(private val token: String) {
 
         val code = conn.responseCode
         val range = conn.getHeaderField("Range")
+        // Capture Drive's error reason (quota, rate-limit, permission, ...)
+        // before disconnecting — the bare HTTP code is not diagnosable.
+        val errorText = if (code !in 200..299 && code != 308) bodyText(conn) else ""
         conn.disconnect()
         return when (code) {
             308 -> ChunkResult.InProgress(parseResumeOffset(range) ?: endExclusive)
             200, 201 -> ChunkResult.Done
             404, 410 -> throw SessionExpiredException()
-            else -> throw DriveException(code, "Upload chunk failed (HTTP $code)")
+            else -> throw DriveException(
+                code,
+                "Upload chunk failed (HTTP $code): ${trimError(errorText)}"
+            )
         }
     }
 
@@ -291,6 +303,12 @@ class DriveClient(private val token: String) {
         val text = bodyText(conn)
         conn.disconnect()
         return code to text
+    }
+
+    /** Trims a Drive JSON error body for inclusion in log messages. */
+    private fun trimError(text: String): String {
+        val cleaned = text.replace(Regex("\\s+"), " ").trim()
+        return if (cleaned.length > 300) cleaned.substring(0, 300) + "…" else cleaned
     }
 
     /** Parses a Drive "Range: bytes=0-12345" header into the next offset (12346). */

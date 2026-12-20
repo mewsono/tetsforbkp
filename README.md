@@ -1,14 +1,14 @@
 # Midnight Backup (Android)
 
-An Android app that **backs up a folder you choose to Google Drive automatically every night at 00:00**, keeps only the **last 10 backups** on Drive (deleting the oldest before each new upload), and is engineered to use almost **zero battery** when nothing has changed.
+An Android app that **backs up a folder you choose to Google Drive automatically every day at a time you choose (default 00:00, midnight)**, keeps only the **last 10 backups** on Drive (deleting the oldest before each new upload), and is engineered to use almost **zero battery** when nothing has changed.
 
 Backups land in a folder called **`AutoBackup`** on your Drive as ZIP files named like `backup-20261221-000500.zip`.
 
 ## How it works
 
-Every night at midnight the app wakes up (via Android's [WorkManager](https://developer.android.com/topic/libraries/architecture/workmanager) — no alarms, no background service, no polling) and:
+At your chosen backup time (default midnight) the app wakes up (via Android's [WorkManager](https://developer.android.com/topic/libraries/architecture/workmanager) — no alarms, no background service, no polling) and:
 
-1. **Re-arms tomorrow's midnight run first**, so the schedule survives failures and reboots.
+1. **Re-arms tomorrow's scheduled run first**, so the schedule survives failures and reboots.
 2. **Fingerprint-checks your folder** (path + size + modification time of every file — a few seconds of local listing, no file contents read).
    - **Nothing changed → stop.** No network, no ZIP, no upload. This is the common case and costs effectively nothing.
    - **Something changed → continue.**
@@ -16,20 +16,20 @@ Every night at midnight the app wakes up (via Android's [WorkManager](https://de
 4. Packs the folder into a ZIP (already-compressed media like photos/videos is stored, not re-compressed, to save CPU).
 5. **Retention: checks how many backups are on Drive. If there are already 10, the oldest one is deleted.** Then the new backup is uploaded, bringing the total back to exactly 10 — always your 10 most recent nights.
 6. Uploads with Drive's **resumable upload** protocol in 8 MB chunks. If the upload is interrupted (Wi-Fi drop, phone off), the next retry asks Drive how many bytes it already has and **resumes from there** instead of starting over.
-7. Remembers the folder fingerprint so future unchanged nights are skipped at step 2.
+7. Remembers the folder fingerprint so future unchanged days are skipped at step 2. The app's Status card shows the last backup's time and size.
 
 You can also press **“Run backup now”** in the app any time — it forces a fresh snapshot (and the same keep-last-10 rotation).
 
 ## Battery-efficiency design
 
-- **WorkManager constraints, not alarms:** the midnight job only runs on unmetered Wi-Fi (configurable), with battery not low, and — by default — only when the phone is **idle**, optionally only while charging. Android executes it inside the overnight maintenance window alongside other apps' work, instead of waking the phone specifically for us.
+- **WorkManager constraints, not alarms:** the scheduled job only runs on unmetered Wi-Fi (configurable), with battery not low, and — by default — only when the phone is **idle**, optionally only while charging. Android executes it inside the overnight maintenance window alongside other apps' work, instead of waking the phone specifically for us.
 - **No persistent anything:** no foreground service, no boot receiver, no wake locks, no periodic polling. The app's process does not exist between runs.
 - **Change detection before network:** unchanged folder = zero radios-on time.
 - **Resumable uploads + cached ZIP:** a failed night doesn't waste the megabytes already uploaded.
 - **Smart ZIP levels:** photos/videos/archives are stored uncompressed (they wouldn't shrink anyway), saving CPU.
 - **Bounded retries:** exponential backoff, at most 5 attempts per night, then it waits for tomorrow.
 
-> **About “exactly 12:00”:** the window opens at 00:00 every night. With *“only when idle”* enabled, Android may start the job a little after midnight, once you’ve put the phone down — that’s deliberate and is what makes it nearly free on battery. If the phone is off or busy at midnight, the job runs at the next suitable moment and re-arms for the next midnight. Exact-to-the-second execution would require exact alarms, which Android restricts precisely because they drain battery and get deferred by Doze anyway.
+> **About “exactly 12:00”:** the window opens at your chosen backup time (default 00:00). With *“only when idle”* enabled, Android may start the job a little later, once you’ve put the phone down — that’s deliberate and is what makes it nearly free on battery. If the phone is off or busy at that time, the job runs at the next suitable moment and re-arms for the next day. Exact-to-the-second execution would require exact alarms, which Android restricts precisely because they drain battery and get deferred by Doze anyway. **“Run backup now” is exempt from all of this:** it is an expedited job that starts immediately, foreground or background.
 
 ## Privacy
 
@@ -72,14 +72,15 @@ Sign-in uses your own Google Cloud project, so the app works with your account:
 2. **Choose folder** → browse to the folder you want backed up (e.g. `Internal storage/DCIM/Camera` or any folder) → *Use this folder* → allow access. Android remembers this permission across reboots.
 3. (Optional) adjust the switches — defaults are the most battery-efficient: Wi-Fi only + idle only.
 4. Press **Run backup now** once to verify everything works. Watch the **Run log** at the bottom of the screen; you should see the ZIP being packed, the retention check, and the upload progress. A notification confirms completion.
-5. Forget about it. From tonight on, it runs at midnight by itself.
+5. Forget about it. From now on, it runs at your chosen time by itself.
 
 ## Settings
 
 | Setting | Default | Effect |
 | --- | --- | --- |
+| Backup time | 00:00 | Daily scheduled time (local time), changeable in the app via “Change time”. |
 | Wi-Fi only | On | Never uploads over mobile data. Off = any connected network. |
-| Only when phone is idle | On | Waits for a device-idle moment (cheapest on battery; may start shortly after 00:00). |
+| Only when phone is idle | On | Waits for a device-idle moment (cheapest on battery; may start shortly after your backup time). |
 | Only while charging | Off | Waits for the charger. Turn on if you charge overnight and want guaranteed power, accepting the job may run later. |
 
 The “keep last 10” count is a single constant: `Prefs.KEEP_COUNT` in
@@ -87,10 +88,11 @@ The “keep last 10” count is a single constant: `Prefs.KEEP_COUNT` in
 
 ## Troubleshooting
 
-- **Nothing ran at midnight:** open the app — the **Run log** shows what happened. Common causes: *idle-only* is on and the phone was in use (it runs later), the phone was off (it runs at the next suitable moment), Wi-Fi was off (it waits for Wi-Fi), or battery saver postponed it. Do **not** whitelist the app from battery optimization — WorkManager is designed to work within Doze; whitelisting defeats the battery savings.
+- **Nothing ran at the scheduled time:** open the app — the **Run log** shows what happened. Common causes: *idle-only* is on and the phone was in use (it runs later), the phone was off (it runs at the next suitable moment), Wi-Fi was off (it waits for Wi-Fi), or battery saver postponed it. Do **not** whitelist the app from battery optimization — WorkManager is designed to work within Doze; whitelisting defeats the battery savings.
 - **“Saved folder is no longer accessible”:** Android revoked the folder permission (e.g. folder moved/deleted, or storage reset). Open the app and choose the folder again.
 - **App crashes when tapping “Choose folder…”:** install the newest build from the Actions tab (picker-launch and WorkManager failures are now caught and explained instead of crashing, and any remaining crash writes its stack trace into the in-app **Run log**). If it still crashes, open the app, scroll to **Run log**, and copy the `Error in …` / `CRASH …` lines together with your phone model and Android version — that trace pinpoints the exact cause on your device. Also make sure your phone's Files/Documents app isn't disabled.
 - **Sign-in fails (error 10 / DEVELOPER_ERROR):** missing/wrong Android OAuth client — re-check package name `com.mewsono.midnightbackup` and your build's SHA-1 (see Setup step 2), and that you're a consent-screen test user.
+- **Backup failed with HTTP 403:** open the Run log — the message includes Drive's exact reason. `storageQuotaExceeded` means your Google Drive storage is full (free up space at drive.google.com → Storage, then tap “Run backup now”). `rateLimitExceeded` is temporary and retries automatically.
 - **Sign-in fails for your account only:** until the OAuth consent screen is published, only listed *test users* can sign in. Add your account under **APIs & Services → OAuth consent screen → Test users**.
 - **Uploads seem to restart from 0:** they shouldn't — resumable sessions persist. If Drive expires a session after several days offline, one fresh start is unavoidable.
 - **Drive storage fills up:** 10 full ZIPs of your folder ≈ 10× the folder size. If your folder is huge, back up a smaller folder or trim `KEEP_COUNT`.
@@ -100,13 +102,13 @@ The “keep last 10” count is a single constant: `Prefs.KEEP_COUNT` in
 ```
 app/src/main/java/com/mewsono/midnightbackup/
 ├── MainActivity.kt     Single-screen UI (account, folder, switches, status, log)
-├── BackupWorker.kt     The midnight job: fingerprint → ZIP → retention → upload
-├── Scheduler.kt        Next-midnight scheduling + WorkManager constraints
+├── BackupWorker.kt     The scheduled job: fingerprint → ZIP → retention → upload
+├── Scheduler.kt        Next-run scheduling (custom daily time) + WorkManager constraints
 ├── DriveClient.kt      Google Drive API v3 REST client (resumable uploads)
 ├── BackupEngine.kt     Folder walk via SAF, cheap fingerprint, streaming ZIP
 ├── Auth.kt             Google Sign-In + drive.file OAuth tokens
 ├── Retention.kt        Pure “keep newest N” policy (unit-tested)
-├── MidnightCalc.kt     Pure next-midnight date math (unit-tested)
+├── MidnightCalc.kt     Pure next-run date math (unit-tested)
 ├── Prefs.kt            Settings + pending-upload state
 ├── BackupLog.kt        On-screen run log (+ byte formatter)
 └── Notify.kt           Completion/failure notifications
