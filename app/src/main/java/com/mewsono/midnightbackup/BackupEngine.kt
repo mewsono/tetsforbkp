@@ -89,7 +89,7 @@ object BackupEngine {
                 // ZipOutputStream.setLevel applies to subsequent entries.
                 zos.setLevel(
                     if (isAlreadyCompressed(entry.relPath)) 0
-                    else Deflater.DEFAULT_COMPRESSION
+                    else java.util.zip.Deflater.DEFAULT_COMPRESSION
                 )
                 val zipEntry = ZipEntry(entry.relPath)
                 if (entry.lastModified > 0) zipEntry.time = entry.lastModified
