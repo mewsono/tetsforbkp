@@ -56,9 +56,10 @@ Sign-in uses your own Google Cloud project, so the app works with your account:
 3. **APIs & Services → OAuth consent screen:** choose *External*, fill in an app name/support email, add your own Google account as a **test user** (until you publish the consent screen, only listed test users can sign in — that's fine for personal use).
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID → Android:**
    - **Package name:** `com.mewsono.midnightbackup`
-   - **SHA-1 certificate fingerprint:** for the debug APK from CI/Android Studio, get your debug key's SHA-1:
-     - Android Studio: **Gradle panel → app → Tasks → android → `signingReport`**, copy the *Debug* SHA-1.
-     - Or from a terminal after a build: `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey` (password `android`).
+   - **SHA-1 certificate fingerprint:** the SHA-1 of the signing key of the exact APK you installed. How to get it depends on where the APK came from:
+     - **APK downloaded from the GitHub Actions tab (easiest):** GitHub's cloud runners generate a *fresh debug signing key for every build*, so a SHA-1 from your own PC will **not** match. Instead, open that build's run page on GitHub — the run **Summary** shows a line like `APK signing SHA-1: 26cc:...` (lowercase hex). Register that value (Google also accepts it converted to colon format, e.g. `26:CC:...`). If you later download a *newer* build, register its SHA-1 too — you can create another Android OAuth client with the same package name and the new SHA-1.
+     - **APK you built yourself on your PC:** your stable local debug key lives at `%USERPROFILE%\.android\debug.keystore` (Windows) or `~/.android/debug.keystore` (macOS/Linux). Get its SHA-1 with `keytool -list -v -keystore <that file> -alias androiddebugkey` (password `android`). `keytool` ships with the JDK; if you have Android Studio installed it's bundled at `...\Android Studio\jbr\bin\keytool.exe` (Windows), `/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/keytool` (macOS), or `<studio-dir>/jbr/bin/keytool` (Linux). Alternatively in Android Studio run the Gradle task **`signingReport`** (app → Tasks → android) and copy the *Debug* SHA-1. Note: if you've never built locally, that keystore file won't exist on your PC yet — use the Actions method above instead.
+     - **From any APK file directly:** `keytool -printcert -jarfile app-debug.apk` and copy the `SHA1:` line.
    - If you later build a *release* APK signed with your own key, register that key's SHA-1 as well (you can add multiple Android clients).
 5. Save. **No `google-services.json` is needed** for this app (it doesn't use Firebase or ID tokens — only the Drive scope via the Android OAuth client above).
 
@@ -126,5 +127,3 @@ Unit tests (`RetentionTest`, `MidnightCalcTest`) run on the JVM: `gradle testDeb
 ## License
 
 MIT — do whatever you like with it.
-
-<!-- build trigger -->
