@@ -29,8 +29,14 @@ object Auth {
     }
 
     /** Email of the account Google Play services thinks is signed in, if any. */
-    fun signedInAccountName(context: Context): String? =
-        GoogleSignIn.getLastSignedInAccount(context)?.account?.name
+    fun signedInAccountName(context: Context): String? {
+        return try {
+            GoogleSignIn.getLastSignedInAccount(context)?.account?.name
+        } catch (e: Exception) {
+            // Play services hiccups must never crash the UI.
+            null
+        }
+    }
 
     /**
      * Fetches (and Play services caches/refreshes) an OAuth access token.

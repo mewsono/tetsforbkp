@@ -2,6 +2,7 @@ package com.mewsono.midnightbackup
 
 import android.content.Context
 import androidx.work.BackoffPolicy
+import androidx.work.Configuration
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -27,6 +28,10 @@ import java.util.concurrent.TimeUnit
  *    no exact alarms, wake locks, foreground service or boot receiver.
  *  - If the phone is off or busy at midnight, the persisted work simply runs
  *    at the next suitable moment and then re-arms for the next midnight.
+ *
+ * Every entry point is defensive: a scheduling failure is logged to the
+ * in-app log instead of crashing the caller (the UI must never die because
+ * WorkManager hiccuped).
  */
 object Scheduler {
 
@@ -38,46 +43,64 @@ object Scheduler {
 
     /** Enqueues the next midnight run (no-op if one is already pending). */
     fun scheduleNextMidnight(context: Context) {
-        val prefs = Prefs(context)
-        val now = Calendar.getInstance()
-        var target = MidnightCalc.nextMidnight(now)
-        // Never schedule < 1 minute out: roll to the following midnight instead
-        // (avoids a degenerate chain when called a few seconds before 00:00).
-        while (target.timeInMillis - now.timeInMillis < 60_000) {
-            target.add(Calendar.DAY_OF_YEAR, 1)
+        try {
+            val prefs = Prefs(context)
+            val now = Calendar.getInstance()
+            var target = MidnightCalc.nextMidnight(now)
+            // Never schedule < 1 minute out: roll to the following midnight instead
+            // (avoids a degenerate chain when called a few seconds before 00:00).
+            while (target.timeInMillis - now.timeInMillis < 60_000) {
+                target.add(Calendar.DAY_OF_YEAR, 1)
+            }
+
+            val request = OneTimeWorkRequestBuilder<BackupWorker>()
+                .setInitialDelay(target.timeInMillis - now.timeInMillis, TimeUnit.MILLISECONDS)
+                .setConstraints(workConstraints(prefs))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .setInputData(workDataOf(KEY_SCHEDULED to true))
+                .build()
+
+            workManager(context)
+                .enqueueUniqueWork(nameFor(target), ExistingWorkPolicy.KEEP, request)
+        } catch (e: Exception) {
+            BackupLog.log(
+                context,
+                "Could not schedule the midnight run (${e.javaClass.simpleName}: ${e.message})"
+            )
         }
-
-        val request = OneTimeWorkRequestBuilder<BackupWorker>()
-            .setInitialDelay(target.timeInMillis - now.timeInMillis, TimeUnit.MILLISECONDS)
-            .setConstraints(workConstraints(prefs))
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
-            .setInputData(workDataOf(KEY_SCHEDULED to true))
-            .build()
-
-        WorkManager.getInstance(context)
-            .enqueueUniqueWork(nameFor(target), ExistingWorkPolicy.KEEP, request)
     }
 
     /** Cancels the pending midnight run and re-enqueues it with current settings. */
     fun rescheduleMidnight(context: Context) {
-        val target = MidnightCalc.nextMidnight(Calendar.getInstance())
-        WorkManager.getInstance(context).cancelUniqueWork(nameFor(target))
+        try {
+            val target = MidnightCalc.nextMidnight(Calendar.getInstance())
+            workManager(context).cancelUniqueWork(nameFor(target))
+        } catch (e: Exception) {
+            BackupLog.log(context, "Could not cancel the pending run (${e.javaClass.simpleName}: ${e.message})")
+        }
         scheduleNextMidnight(context)
     }
 
     /** Manual "Run backup now": runs as soon as the phone is online, forces an upload. */
     fun runNow(context: Context) {
-        val request = OneTimeWorkRequestBuilder<BackupWorker>()
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
+        try {
+            val request = OneTimeWorkRequestBuilder<BackupWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .setInputData(workDataOf(KEY_SCHEDULED to false, KEY_FORCE to true))
+                .build()
+            workManager(context)
+                .enqueueUniqueWork(MANUAL_WORK, ExistingWorkPolicy.REPLACE, request)
+        } catch (e: Exception) {
+            BackupLog.log(
+                context,
+                "Could not queue a manual backup (${e.javaClass.simpleName}: ${e.message})"
             )
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
-            .setInputData(workDataOf(KEY_SCHEDULED to false, KEY_FORCE to true))
-            .build()
-        WorkManager.getInstance(context)
-            .enqueueUniqueWork(MANUAL_WORK, ExistingWorkPolicy.REPLACE, request)
+        }
     }
 
     /** "21 Dec 2026, 00:00" label for the UI. */
@@ -85,6 +108,25 @@ object Scheduler {
         val target = MidnightCalc.nextMidnight(Calendar.getInstance())
         return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
             .format(target.time)
+    }
+
+    /**
+     * Returns the WorkManager instance, initializing it manually if the
+     * default startup initializer has not run (or failed). This guards against
+     * the classic "WorkManager is not initialised" crash on some devices.
+     */
+    private fun workManager(context: Context): WorkManager {
+        val appContext = context.applicationContext
+        return try {
+            WorkManager.getInstance(appContext)
+        } catch (e: IllegalStateException) {
+            try {
+                WorkManager.initialize(appContext, Configuration.Builder().build())
+            } catch (ignored: IllegalStateException) {
+                // Already initialized (e.g. by the startup provider just now).
+            }
+            WorkManager.getInstance(appContext)
+        }
     }
 
     private fun workConstraints(prefs: Prefs): Constraints {

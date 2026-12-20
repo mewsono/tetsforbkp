@@ -1,6 +1,8 @@
 package com.mewsono.midnightbackup
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -24,6 +26,11 @@ import java.util.concurrent.Executors
  * Single-screen UI: account, source folder, schedule/battery settings,
  * status and the run log. All heavy work happens in [BackupWorker];
  * this activity is only in the foreground when the user opens it.
+ *
+ * Everything reachable from a button or a picker result is defensive:
+ * OEM file pickers, missing WorkManager initialization and similar
+ * device quirks must never crash the app — problems are logged to the
+ * in-app Run log (see [logError]) so they can be diagnosed.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -51,25 +58,32 @@ class MainActivity : AppCompatActivity() {
 
     private val folderPicker =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == RESULT_OK) {
-                val uri = result.data?.data
-                if (uri != null) {
-                    try {
-                        contentResolver.takePersistableUriPermission(
-                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    } catch (e: Exception) {
-                        toast("Could not keep permanent access to that folder")
+            try {
+                if (result.resultCode == RESULT_OK) {
+                    val uri = result.data?.data
+                    if (uri != null) {
+                        // Take exactly the permission flags the picker granted us.
+                        val takeFlags = readTakeFlags(result.data?.flags ?: 0)
+                        try {
+                            contentResolver.takePersistableUriPermission(uri, takeFlags)
+                        } catch (e: Exception) {
+                            logError(this, "taking permanent folder access", e)
+                            toast("Could not keep permanent access to that folder — nightly backups may need the picker again")
+                        }
+                        prefs.sourceTreeUri = uri.toString()
+                        // New folder => new baseline; force a fresh backup state.
+                        prefs.lastFingerprint = null
+                        prefs.clearPending()
+                        Scheduler.scheduleNextMidnight(this)
+                        toast("Folder saved — nightly 00:00 backup scheduled")
                     }
-                    prefs.sourceTreeUri = uri.toString()
-                    // New folder => new baseline; force a fresh backup state.
-                    prefs.lastFingerprint = null
-                    prefs.clearPending()
-                    Scheduler.scheduleNextMidnight(this)
-                    toast("Folder saved — nightly 00:00 backup scheduled")
                 }
+            } catch (e: Exception) {
+                logError(this, "handling the chosen folder", e)
+                toast("Something went wrong with that folder (${e.javaClass.simpleName}). Please try again — details are in the Run log below.")
+            } finally {
+                safeRefreshUi()
             }
-            refreshUi()
         }
 
     private val signInLauncher =
@@ -86,14 +100,18 @@ class MainActivity : AppCompatActivity() {
                     }
                 } catch (e: ApiException) {
                     toast("Sign-in failed (${e.statusCode}) — see README's SHA-1 / OAuth setup steps")
+                } catch (e: Exception) {
+                    logError(this, "signing in", e)
+                    toast("Sign-in failed (${e.javaClass.simpleName}) — see the Run log below")
                 }
             }
-            refreshUi()
+            safeRefreshUi()
             fetchDriveInfo()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashLogging()
         setContentView(R.layout.activity_main)
         prefs = Prefs(this)
 
@@ -113,28 +131,24 @@ class MainActivity : AppCompatActivity() {
         logText = findViewById(R.id.logText)
 
         btnSignIn.setOnClickListener {
-            signInLauncher.launch(Auth.signInClient(this).signInIntent)
+            try {
+                signInLauncher.launch(Auth.signInClient(this).signInIntent)
+            } catch (e: Exception) {
+                logError(this, "opening Google sign-in", e)
+                toast("Couldn't open Google sign-in (${e.javaClass.simpleName}) — see the Run log below")
+            }
         }
 
         btnSignOut.setOnClickListener {
             Auth.signInClient(this).signOut().addOnCompleteListener {
                 prefs.accountName = null
                 prefs.uploadSessionUri = null
-                refreshUi()
+                safeRefreshUi()
                 fetchDriveInfo()
             }
         }
 
-        btnChooseFolder.setOnClickListener {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-                )
-            }
-            folderPicker.launch(intent)
-        }
+        btnChooseFolder.setOnClickListener { launchFolderPicker() }
 
         switchWifiOnly.setOnCheckedChangeListener { _, isChecked ->
             if (!bindingControls) {
@@ -168,7 +182,7 @@ class MainActivity : AppCompatActivity() {
                     Scheduler.runNow(this)
                     BackupLog.log(this, "Manual backup queued from the app.")
                     toast("Backup queued — it will run as soon as the phone is online")
-                    refreshUi()
+                    safeRefreshUi()
                 }
             }
         }
@@ -180,7 +194,7 @@ class MainActivity : AppCompatActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
         }
 
-        refreshUi()
+        safeRefreshUi()
     }
 
     override fun onResume() {
@@ -192,7 +206,7 @@ class MainActivity : AppCompatActivity() {
             if (prefs.sourceTreeUri != null && prefs.accountName != null) {
                 Scheduler.scheduleNextMidnight(this)
             }
-            refreshUi()
+            safeRefreshUi()
             fetchDriveInfo()
         }
     }
@@ -202,7 +216,61 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    // ------------------------------------------------------------ folder ops
+
+    /**
+     * Opens the system folder picker. Some phones (especially with OEM file
+     * managers, or a disabled DocumentsUI) cannot handle the picker intent
+     * with grant flags, or have no handler at all — that used to crash the
+     * app with the picker. We retry with a plain intent, and if that also
+     * fails we explain instead of dying.
+     */
+    private fun launchFolderPicker() {
+        val withFlags = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+        }
+        val plain = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        var lastError: Exception? = null
+        for (intent in listOf(withFlags, plain)) {
+            try {
+                folderPicker.launch(intent)
+                return
+            } catch (e: ActivityNotFoundException) {
+                lastError = e
+            } catch (e: Exception) {
+                lastError = e
+                break
+            }
+        }
+        logError(this, "opening the folder picker", lastError)
+        toast("No folder picker available on this phone (${lastError?.javaClass?.simpleName ?: "unknown error"}). Please enable/reinstall your Files app, then try again.")
+    }
+
+    /** Persistable flags actually granted by the picker (subset of result flags). */
+    private fun readTakeFlags(resultFlags: Int): Int {
+        var flags = 0
+        if (resultFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0) {
+            flags = flags or Intent.FLAG_GRANT_READ_URI_PERMISSION
+        }
+        if (resultFlags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0) {
+            flags = flags or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        }
+        return if (flags == 0) Intent.FLAG_GRANT_READ_URI_PERMISSION else flags
+    }
+
     // ------------------------------------------------------------------ UI
+
+    private fun safeRefreshUi() {
+        try {
+            refreshUi()
+        } catch (e: Exception) {
+            logError(this, "refreshing the screen", e)
+        }
+    }
 
     private fun refreshUi() {
         // Recover the account email if Play services still has us signed in.
@@ -295,5 +363,48 @@ class MainActivity : AppCompatActivity() {
 
     private fun toastSettings() {
         Toast.makeText(this, "Settings saved — tonight's 00:00 run updated", Toast.LENGTH_SHORT).show()
+    }
+
+    // --------------------------------------------------------- diagnostics
+
+    /**
+     * Last-resort crash recorder: writes the stack trace to the in-app Run
+     * log (which survives the crash) before handing over to the previous
+     * handler, so any future crash leaves a diagnosable trace on the
+     * main screen instead of vanishing.
+     */
+    private fun installCrashLogging() {
+        if (crashLoggingInstalled) return
+        crashLoggingInstalled = true
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                logError(applicationContext, "CRASH", throwable)
+            } catch (ignored: Exception) {
+                // Never let logging prevent the crash from being reported.
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+                System.exit(1)
+            }
+        }
+    }
+
+    companion object {
+        private var crashLoggingInstalled = false
+
+        /** Writes an error + short stack trace to the in-app Run log. */
+        fun logError(context: Context, where: String, throwable: Throwable?) {
+            val error = throwable ?: return
+            BackupLog.log(
+                context,
+                "Error in $where (${error.javaClass.simpleName}): ${error.message}"
+            )
+            error.stackTrace.take(12).forEach { frame ->
+                BackupLog.log(context, "    at $frame")
+            }
+        }
     }
 }
