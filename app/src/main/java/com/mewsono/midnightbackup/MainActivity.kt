@@ -99,7 +99,17 @@ class MainActivity : AppCompatActivity() {
                         toast("Signed in as $name")
                     }
                 } catch (e: ApiException) {
-                    toast("Sign-in failed (${e.statusCode}) — see README's SHA-1 / OAuth setup steps")
+                    logError(this, "signing in (status ${e.statusCode})", e)
+                    toast(
+                        when (e.statusCode) {
+                            10 -> "Sign-in failed (10): SHA-1 mismatch — register this build's SHA-1 in Google Cloud (see README Setup). The SHA-1 is printed on the APK's GitHub Actions run page."
+                            12501 -> "Sign-in cancelled"
+                            7 -> "Sign-in failed: network error — check your connection and try again"
+                            8 -> "Sign-in failed (8): internal Google Play services error — update Google Play services and retry"
+                            12500 -> "Sign-in failed (12500): your Google account may not be listed as a test user on the OAuth consent screen (see README Setup)"
+                            else -> "Sign-in failed (${e.statusCode}) — see README's SHA-1 / OAuth setup steps"
+                        }
+                    )
                 } catch (e: Exception) {
                     logError(this, "signing in", e)
                     toast("Sign-in failed (${e.javaClass.simpleName}) — see the Run log below")

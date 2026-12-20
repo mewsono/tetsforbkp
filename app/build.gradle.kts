@@ -15,6 +15,24 @@ android {
         versionName = "1.0"
     }
 
+    // Fixed personal DEBUG signing key (app/debug.keystore, committed on
+    // purpose): every local and CI build is signed with the same key, so the
+    // SHA-1 registered in Google Cloud never changes and Google Sign-In keeps
+    // working across rebuilds. This is a debug-only key for a personal
+    // sideload app — never reuse it for a published/Play Store release.
+    // Delete app/debug.keystore to fall back to your own machine debug key.
+    signingConfigs {
+        create("ciDebug") {
+            val keystoreFile = file("debug.keystore")
+            if (keystoreFile.exists()) {
+                storeFile = keystoreFile
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -23,6 +41,12 @@ android {
                 "proguard-rules.pro"
             )
         }
+    }
+
+    // Use the fixed debug key only when the keystore file is present
+    // (it is committed, so it is present in CI and in fresh clones).
+    if (file("debug.keystore").exists()) {
+        buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("ciDebug")
     }
 
     compileOptions {
