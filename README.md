@@ -126,3 +126,5 @@ Unit tests (`RetentionTest`, `MidnightCalcTest`) run on the JVM: `gradle testDeb
 ## License
 
 MIT — do whatever you like with it.
+
+<!-- build trigger -->
