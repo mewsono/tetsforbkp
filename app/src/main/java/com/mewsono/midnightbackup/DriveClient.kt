@@ -57,7 +57,10 @@ class DriveClient(
      * upload parent fails later with "parentNotAfolder".
      */
     fun findFolderId(): String? {
-        val query = "name = '$FOLDER_NAME' and mimeType = '$FOLDER_MIME' and trashed = false"
+        // Match by name only, then filter by mimeType client-side: this also
+        // surfaces (and logs) same-named files, e.g. ones created by older
+        // builds with the wrong folder mimeType, instead of hiding them.
+        val query = "name = '$FOLDER_NAME' and trashed = false"
         val url = "$FILES_URL?q=${Uri.encode(query)}&spaces=drive" +
             "&fields=files(id,name,mimeType)&pageSize=20"
         val (code, text) = getText(url)
@@ -401,7 +404,11 @@ class DriveClient(
 
     companion object {
         const val FOLDER_NAME = "AutoBackup"
-        const val FOLDER_MIME = "application/folder"
+        // Drive's folder mimeType is application/vnd.google-apps.folder.
+        // (Using "application/folder" creates a regular FILE with that custom
+        // mimeType: self-checks pass, but Drive rejects it as an upload
+        // parent with parentNotAfolder — the bug behind the 403s.)
+        const val FOLDER_MIME = "application/vnd.google-apps.folder"
         private const val FILES_URL = "https://www.googleapis.com/drive/v3/files"
         private const val UPLOAD_URL =
             "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,createdTime"

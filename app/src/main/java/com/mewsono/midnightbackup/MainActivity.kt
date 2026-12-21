@@ -9,11 +9,14 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
+import androidx.work.WorkManager
 import androidx.documentfile.provider.DocumentFile
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.common.api.ApiException
@@ -60,6 +63,23 @@ class MainActivity : AppCompatActivity() {
 
     /** True while we set switch states programmatically (ignore the listener). */
     private var bindingControls = false
+
+    /**
+     * While a manual backup runs, refresh the screen every second so the
+     * Run log and status update live in the foreground. (Previously the
+     * job ran immediately but the UI only refreshed on resume, making it
+     * look like the backup only happened after backgrounding the app.)
+     */
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var manualPolling = false
+    private val manualPollRunnable = object : Runnable {
+        override fun run() {
+            if (!manualPolling) return
+            safeRefreshUi()
+            checkManualRunFinished()
+            uiHandler.postDelayed(this, 1000)
+        }
+    }
 
     private val folderPicker =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -222,6 +242,7 @@ class MainActivity : AppCompatActivity() {
                     toast("Sign in with Google first")
                 else -> {
                     Scheduler.runNow(this)
+                    startManualPolling()
                     BackupLog.log(this, "Manual backup queued from the app.")
                     toast("Backup queued — it will run as soon as the phone is online")
                     safeRefreshUi()
@@ -253,7 +274,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun startManualPolling() {
+        manualPolling = true
+        uiHandler.removeCallbacks(manualPollRunnable)
+        uiHandler.post(manualPollRunnable)
+    }
+
+    private fun stopManualPolling() {
+        manualPolling = false
+        uiHandler.removeCallbacks(manualPollRunnable)
+    }
+
+    /** Off-thread check: has the tagged manual work finished? */
+    private fun checkManualRunFinished() {
+        backgroundExecutor.execute {
+            try {
+                val infos = WorkManager.getInstance(this)
+                    .getWorkInfosByTag(Scheduler.MANUAL_TAG).get()
+                val stillRunning = infos.any { !it.state.isFinished }
+                if (infos.isNotEmpty() && !stillRunning) {
+                    runOnUiThread {
+                        stopManualPolling()
+                        safeRefreshUi()
+                    }
+                }
+            } catch (e: Exception) {
+                // Keep polling; the next tick retries the check.
+            }
+        }
+    }
+
     override fun onDestroy() {
+        stopManualPolling()
         backgroundExecutor.shutdown()
         super.onDestroy()
     }

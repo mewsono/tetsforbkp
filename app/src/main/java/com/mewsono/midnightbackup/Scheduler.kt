@@ -54,6 +54,9 @@ object Scheduler {
     private const val WORK_PREFIX = "backup-"
     private const val MANUAL_WORK = "manual-backup"
 
+    /** Tag on manual ("Run backup now") work, so the UI can poll its state. */
+    const val MANUAL_TAG = "manual-backup-work"
+
     /** Enqueues the next scheduled run (no-op if one is already pending). */
     fun scheduleNextMidnight(context: Context) {
         try {
@@ -118,6 +121,7 @@ object Scheduler {
     fun runNow(context: Context) {
         try {
             val request = OneTimeWorkRequestBuilder<BackupWorker>()
+                .addTag(MANUAL_TAG)
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .setConstraints(
                     Constraints.Builder()
