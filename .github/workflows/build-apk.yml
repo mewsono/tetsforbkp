@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Check out the repo
         uses: actions/checkout@v4
@@ -60,3 +62,20 @@ jobs:
           name: midnight-backup-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      # Publish the APK to a rolling GitHub Release ("latest") so there is
+      # always a stable direct-download link:
+      #   https://github.com/<owner>/<repo>/releases/download/latest/app-debug.apk
+      - name: Publish APK to rolling GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          NOTES="Latest automatic build (commit ${GITHUB_SHA}). Installs as an update over previous builds (same fixed signing key, SHA-1 18:1A:F2:0C:A4:11:08:74:BA:34:CD:92:44:05:EC:AE:99:E8:57:C3)."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest "$APK" --clobber
+            gh release edit latest --title "Midnight Backup (latest build)" --notes "$NOTES"
+          else
+            gh release create latest "$APK" --title "Midnight Backup (latest build)" --notes "$NOTES" --prerelease
+          fi

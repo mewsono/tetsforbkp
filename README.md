@@ -42,7 +42,7 @@ You can also press **“Run backup now”** in the app any time — it forces a 
 ### 1. Get the APK
 
 **Option A — GitHub Actions (no Android Studio needed):**
-This repo has a workflow (`.github/workflows/build-apk.yml`) that builds a debug APK on every push. Open the repo's **Actions** tab → latest **“Build APK”** run → download the **`midnight-backup-debug-apk`** artifact → unzip → install `app-debug.apk` on your phone (allow “install from unknown sources” for your browser/file manager). Because it's a debug-signed personal build, that's expected for sideloading your own app.
+This repo has a workflow (`.github/workflows/build-apk.yml`) that builds a debug APK on every push. Download it directly from the rolling release (always the newest build; installs as an update over previous builds since the signing key is fixed): **https://github.com/mewsono/tetsforbkp/releases/download/latest/app-debug.apk** — or via the **Actions** tab → latest **“Build APK”** run → **`midnight-backup-debug-apk`** artifact → unzip → install `app-debug.apk`. Allow “install from unknown sources” for your browser/file manager if prompted. Because it's a debug-signed personal build, that's expected for sideloading your own app.
 
 **Option B — Android Studio:**
 Open the project in Android Studio (it will offer to create the Gradle wrapper — accept, Gradle 8.9), then **Run** on your phone/emulator, or **Build → Build APK(s)**.
