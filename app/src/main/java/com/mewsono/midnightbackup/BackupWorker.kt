@@ -87,7 +87,7 @@ class BackupWorker(
                     "Google sign-in needs attention — open Midnight Backup and sign in again."
                 )
             }
-            val client = DriveClient(token)
+            val client = DriveClient(token) { message -> BackupLog.log(context, message) }
             val folderId = client.ensureFolderId()
 
             // Build the ZIP once and keep it (plus its Drive name/session) across
@@ -194,6 +194,17 @@ class BackupWorker(
         } catch (e: DriveClient.DriveException) {
             val detail = e.message ?: ""
             when {
+                // Something named AutoBackup in Drive is a file, not a folder.
+                detail.contains("parentNotAfolder") -> {
+                    return fail(
+                        context, prefs,
+                        "Drive rejected the '${DriveClient.FOLDER_NAME}' folder: something " +
+                            "named AutoBackup in your Drive is a file, not a folder " +
+                            "(parentNotAfolder). Open the Google Drive app and rename or " +
+                            "delete the FILE named 'AutoBackup' (keep the folder), then " +
+                            "tap Run backup now again."
+                    )
+                }
                 // Drive storage full: retrying won't help until space is freed.
                 detail.contains("storageQuotaExceeded") -> {
                     return fail(

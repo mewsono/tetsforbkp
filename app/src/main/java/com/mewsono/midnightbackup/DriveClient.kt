@@ -23,7 +23,10 @@ import java.util.TimeZone
  *
  * All calls assume the caller runs on a background thread.
  */
-class DriveClient(private val token: String) {
+class DriveClient(
+    private val token: String,
+    private val log: (String) -> Unit = {}
+) {
 
     data class RemoteBackup(
         val id: String,
@@ -47,30 +50,87 @@ class DriveClient(private val token: String) {
 
     // ------------------------------------------------------------------ API
 
-    /** Returns the id of our "AutoBackup" folder, or null if it does not exist yet. */
+    /**
+     * Returns the id of our "AutoBackup" *folder*, or null if none exists yet.
+     * Items with that name that are not folders (mimeType check) are ignored
+     * and logged — Drive allows duplicate names, and using a file as the
+     * upload parent fails later with "parentNotAfolder".
+     */
     fun findFolderId(): String? {
-        val query = "name = '$FOLDER_NAME' and mimeType = 'application/folder' and trashed = false"
-        val url = "$FILES_URL?q=${Uri.encode(query)}&spaces=drive&fields=files(id,name)&pageSize=10"
+        val query = "name = '$FOLDER_NAME' and mimeType = '$FOLDER_MIME' and trashed = false"
+        val url = "$FILES_URL?q=${Uri.encode(query)}&spaces=drive" +
+            "&fields=files(id,name,mimeType)&pageSize=20"
         val (code, text) = getText(url)
-        if (code !in 200..299) throw DriveException(code, "Listing Drive folders failed (HTTP $code)")
+        if (code !in 200..299) {
+            throw DriveException(code, "Listing Drive folders failed (HTTP $code): ${trimError(text)}")
+        }
         val files = JSONObject(text).optJSONArray("files") ?: return null
         for (i in 0 until files.length()) {
             val obj = files.getJSONObject(i)
-            if (obj.optString("name") == FOLDER_NAME) return obj.optString("id")
+            val mime = obj.optString("mimeType")
+            if (obj.optString("name") == FOLDER_NAME && mime == FOLDER_MIME) {
+                return obj.optString("id")
+            }
+            if (obj.optString("name") == FOLDER_NAME) {
+                log("Drive item named '$FOLDER_NAME' is '$mime', not a folder — ignoring it.")
+            }
         }
         return null
     }
 
-    /** Returns the "AutoBackup" folder id, creating the folder if needed. */
+    /** Returns (name, mimeType) for a Drive item id. */
+    private fun getFileMeta(fileId: String): Pair<String, String> {
+        val (code, text) = getText("$FILES_URL/$fileId?fields=id,name,mimeType")
+        if (code !in 200..299) {
+            throw DriveException(code, "Reading Drive item $fileId failed (HTTP $code): ${trimError(text)}")
+        }
+        val obj = JSONObject(text)
+        return obj.optString("name") to obj.optString("mimeType")
+    }
+
+    /**
+     * Returns the "AutoBackup" folder id, creating the folder if needed.
+     * The result is verified to really be a folder (mimeType check) —
+     * uploading into a file fails with parentNotAfolder, which is how a
+     * same-named file in Drive previously broke backups.
+     */
     fun ensureFolderId(): String {
-        findFolderId()?.let { return it }
+        val existing = findFolderId()
+        if (existing != null) {
+            val mime = getFileMeta(existing).second
+            if (mime == FOLDER_MIME) {
+                log("Drive folder '$FOLDER_NAME' found (${existing.take(8)}…)")
+                return existing
+            }
+            log("Drive item '$FOLDER_NAME' (${existing.take(8)}…) is '$mime', not a folder — creating a real folder.")
+        }
+
         val body = JSONObject()
             .put("name", FOLDER_NAME)
-            .put("mimeType", "application/folder")
+            .put("mimeType", FOLDER_MIME)
             .toString()
         val (code, text) = jsonRequest(FILES_URL, "POST", body)
-        if (code !in 200..299) throw DriveException(code, "Creating $FOLDER_NAME folder failed (HTTP $code)")
-        return JSONObject(text).getString("id")
+        if (code !in 200..299) {
+            throw DriveException(code, "Creating $FOLDER_NAME folder failed (HTTP $code): ${trimError(text)}")
+        }
+        val created = JSONObject(text)
+        val newId = created.getString("id")
+        val createdMime = created.optString("mimeType")
+        if (createdMime.isNotBlank() && createdMime != FOLDER_MIME) {
+            throw DriveException(
+                403,
+                "Drive created '$FOLDER_NAME' as '$createdMime' instead of a folder (parentNotAfolder)"
+            )
+        }
+        val verifiedMime = getFileMeta(newId).second
+        if (verifiedMime != FOLDER_MIME) {
+            throw DriveException(
+                403,
+                "Drive folder verification failed: '$FOLDER_NAME' is '$verifiedMime' (parentNotAfolder)"
+            )
+        }
+        log("Created Drive folder '$FOLDER_NAME' (${newId.take(8)}…)")
+        return newId
     }
 
     /** Lists our backup ZIPs inside [folderId], oldest name order first. */
@@ -146,6 +206,7 @@ class DriveClient(private val token: String) {
         if (code !in 200..299) {
             throw DriveException(code, "Creating upload session failed (HTTP $code): $text")
         }
+        log("Upload session created for '$name' in folder ${folderId.take(8)}…")
         return location ?: throw DriveException(code, "Drive did not return an upload session URL")
     }
 
@@ -340,6 +401,7 @@ class DriveClient(private val token: String) {
 
     companion object {
         const val FOLDER_NAME = "AutoBackup"
+        const val FOLDER_MIME = "application/folder"
         private const val FILES_URL = "https://www.googleapis.com/drive/v3/files"
         private const val UPLOAD_URL =
             "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,createdTime"
